@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""DeepSeek Search API lightweight client (stdlib only).
+
+Design constraints:
+- Spend gate: a real call costs money ($0.75 / 1000 successful requests).
+  Refuses to call the API unless --yes-spend is passed explicitly, so an
+  AI agent cannot spend account balance by accident.
+- Privacy: never sends ori_question (the user's original prompt).
+  Only the search query itself leaves the machine. Public queries only.
+- Key comes from the DEEPSEEK_API_KEY environment variable only,
+  never from a CLI argument, never printed.
+"""
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+ENDPOINT = "https://api.deepseek.com/v1/tools/search"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
+def parse_results(payload):
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise ValueError("unexpected response shape: no results list")
+    out = []
+    for item in payload["results"]:
+        if not isinstance(item, dict) or not item.get("url"):
+            continue
+        out.append({
+            "title": item.get("title") or "",
+            "url": item["url"],
+            "snippet": item.get("snippet") or "",
+            "summary": item.get("summary") or "",
+            "date": item.get("date"),
+        })
+    return out
+
+
+def search(query, count, api_key, timeout=30):
+    body = json.dumps({
+        "query": query,
+        "count": max(1, min(50, count)),
+        "need_content": False,
+        # ori_question intentionally omitted: do not send the user's prompt.
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        ENDPOINT,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    opener = urllib.request.build_opener(NoRedirect)
+    with opener.open(req, timeout=timeout) as resp:
+        return parse_results(json.loads(resp.read().decode("utf-8")))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="DeepSeek Search API (Chinese web search sidecar)")
+    ap.add_argument("query", nargs="?", help="search query (public information only)")
+    ap.add_argument("--count", type=int, default=10, help="results 1-50 (default 10)")
+    ap.add_argument("--json", action="store_true", help="output JSON instead of markdown")
+    ap.add_argument("--check", action="store_true",
+                    help="report readiness only; makes NO api call and spends nothing")
+    ap.add_argument("--yes-spend", action="store_true",
+                    help="confirm this call may spend account balance ($0.75/1000 req)")
+    args = ap.parse_args(argv)
+
+    api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+
+    if args.check:
+        print(f"endpoint: {ENDPOINT}")
+        print(f"api_key_present: {bool(api_key)}")
+        print("ori_question: never sent")
+        print("cost: $0.75 per 1000 successful requests; real calls need --yes-spend")
+        return 0
+
+    if not args.query:
+        ap.error("query is required unless --check")
+    if not api_key:
+        print("DEEPSEEK_API_KEY not set. Export it in the environment first.",
+              file=sys.stderr)
+        return 2
+    if not args.yes_spend:
+        print("Refusing to spend: pass --yes-spend to confirm this call may "
+              "spend account balance ($0.75/1000 successful requests).",
+              file=sys.stderr)
+        return 3
+
+    try:
+        results = search(args.query, args.count, api_key)
+    except urllib.error.HTTPError as e:
+        print(f"HTTP {e.code} from DeepSeek Search API "
+              f"(401=bad key, 402=no balance, 429=rate limit 5 QPS)", file=sys.stderr)
+        return 4
+    except Exception as e:  # network / parse errors: report, never fabricate
+        print(f"search failed: {type(e).__name__}: {e}", file=sys.stderr)
+        return 5
+
+    if args.json:
+        print(json.dumps(results, ensure_ascii=False, indent=2))
+    else:
+        for i, r in enumerate(results, 1):
+            date = f" ({r['date']})" if r["date"] else ""
+            print(f"{i}. {r['title']}{date}\n   {r['url']}\n   {r['snippet'] or r['summary']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
