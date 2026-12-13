@@ -1,0 +1,2 @@
+name: deepseek_search
+description: Chinese-language web search via the DeepSeek Search API, zero-dependency script, spend-gated calls, public queries only.
