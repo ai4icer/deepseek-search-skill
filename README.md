@@ -1,5 +1,7 @@
 # deepseek-search-skill
 
+English | [简体中文](README.zh-CN.md)
+
 A zero-dependency [DeepSeek Search API](https://api-docs.deepseek.com/) client and
 agent skill for Chinese-language web search. One Python file, standard library
 only — no `pip install`, no SDK, no framework.
