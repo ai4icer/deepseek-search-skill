@@ -1,7 +1,5 @@
 # deepseek-search-skill
 
-English | [简体中文](README.zh-CN.md)
-
 A zero-dependency [DeepSeek Search API](https://api-docs.deepseek.com/) client and
 agent skill for Chinese-language web search. One Python file, standard library
 only — no `pip install`, no SDK, no framework.
@@ -62,6 +60,17 @@ Exit codes: `0` ok, `2` no API key, `3` spend not confirmed, `4` HTTP error
 (401 bad key / 402 no balance / 429 rate limit), `5` network or parse error.
 
 Account rate limit is 5 QPS — call sequentially, don't fan out.
+`--count` must be 1–50 and `--timeout` > 0; invalid values fail fast
+(exit 2) instead of being silently clamped.
+
+## Tests
+
+Offline only — no network, no API key, no spend (spend gate, request-body
+shape including the `ori_question` omission, and response parsing):
+
+```bash
+python3 -m unittest discover -s tests -v
+```
 
 ## Use as an agent skill
 
