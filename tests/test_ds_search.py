@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Offline tests for ds_search.py — no network, no API key, no spend.
+
+Run: python3 -m unittest discover -s tests -v
+"""
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import ds_search  # noqa: E402
+
+
+class TestBuildRequestBody(unittest.TestCase):
+    def test_never_sends_ori_question(self):
+        body = ds_search.build_request_body("  ADPLL 综述 ", 10)
+        self.assertEqual(body, {"query": "ADPLL 综述", "count": 10,
+                                "need_content": False})
+        self.assertNotIn("ori_question", body)
+
+    def test_empty_query_rejected(self):
+        for bad in ("", "   ", None, 42):
+            with self.assertRaises(ValueError):
+                ds_search.build_request_body(bad, 10)
+
+    def test_count_range_enforced_not_clamped(self):
+        for bad in (0, 51, -1, True, "10"):
+            with self.assertRaises(ValueError):
+                ds_search.build_request_body("q", bad)
+        self.assertEqual(ds_search.build_request_body("q", 1)["count"], 1)
+        self.assertEqual(ds_search.build_request_body("q", 50)["count"], 50)
+
+
+class TestParseResults(unittest.TestCase):
+    def test_skips_malformed_items(self):
+        payload = {"results": [
+            {"title": "A", "url": "https://example.com/a", "snippet": "s"},
+            {"title": "no url"},
+            "not a dict",
+            {"url": "https://example.com/b"},
+        ]}
+        out = ds_search.parse_results(payload)
+        self.assertEqual([r["url"] for r in out],
+                         ["https://example.com/a", "https://example.com/b"])
+        self.assertEqual(out[1]["title"], "")
+
+    def test_bad_shape_raises(self):
+        for bad in (None, [], {}, {"results": "nope"}):
+            with self.assertRaises(ValueError):
+                ds_search.parse_results(bad)
+
+
+class TestSpendGate(unittest.TestCase):
+    def test_check_mode_spends_nothing(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(ds_search.main(["--check"]), 0)
+
+    def test_no_key_exit_2(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(ds_search.main(["query", "--yes-spend"]), 2)
+
+    def test_no_yes_spend_exit_3_and_no_network(self):
+        with mock.patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-only"}), \
+                mock.patch.object(ds_search, "search") as fake:
+            self.assertEqual(ds_search.main(["query"]), 3)
+            fake.assert_not_called()
+
+    def test_invalid_count_fails_fast(self):
+        with self.assertRaises(SystemExit) as ctx:
+            ds_search.main(["query", "--count", "0", "--yes-spend"])
+        self.assertEqual(ctx.exception.code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
