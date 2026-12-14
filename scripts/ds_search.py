@@ -42,13 +42,24 @@ def parse_results(payload):
     return out
 
 
+def build_request_body(query, count):
+    """Pure request-body builder (unit-testable, no network).
+
+    ori_question is intentionally omitted: never send the user's prompt.
+    Raises ValueError on an empty query or out-of-range count instead of
+    silently clamping, so agent callers notice their own mistakes.
+    """
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("query must be a non-empty string")
+    if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 50:
+        raise ValueError("count must be an integer in 1..50")
+    return {"query": query.strip(), "count": count, "need_content": False}
+
+
 def search(query, count, api_key, timeout=30):
-    body = json.dumps({
-        "query": query,
-        "count": max(1, min(50, count)),
-        "need_content": False,
-        # ori_question intentionally omitted: do not send the user's prompt.
-    }).encode("utf-8")
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
+    body = json.dumps(build_request_body(query, count)).encode("utf-8")
     req = urllib.request.Request(
         ENDPOINT,
         data=body,
@@ -72,7 +83,13 @@ def main(argv=None):
                     help="report readiness only; makes NO api call and spends nothing")
     ap.add_argument("--yes-spend", action="store_true",
                     help="confirm this call may spend account balance ($0.75/1000 req)")
+    ap.add_argument("--timeout", type=float, default=30,
+                    help="network timeout in seconds, must be > 0 (default 30)")
     args = ap.parse_args(argv)
+    if not 1 <= args.count <= 50:
+        ap.error("--count must be in 1..50")
+    if args.timeout <= 0:
+        ap.error("--timeout must be > 0")
 
     api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
 
@@ -83,7 +100,7 @@ def main(argv=None):
         print("cost: $0.75 per 1000 successful requests; real calls need --yes-spend")
         return 0
 
-    if not args.query:
+    if not args.query or not args.query.strip():
         ap.error("query is required unless --check")
     if not api_key:
         print("DEEPSEEK_API_KEY not set. Export it in the environment first.",
@@ -96,7 +113,7 @@ def main(argv=None):
         return 3
 
     try:
-        results = search(args.query, args.count, api_key)
+        results = search(args.query, args.count, api_key, timeout=args.timeout)
     except urllib.error.HTTPError as e:
         print(f"HTTP {e.code} from DeepSeek Search API "
               f"(401=bad key, 402=no balance, 429=rate limit 5 QPS)", file=sys.stderr)
