@@ -25,19 +25,35 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
 
 
+def _clean_text(value):
+    return value.strip() if isinstance(value, str) else ""
+
+
 def parse_results(payload):
+    """Normalize API results: http(s) URLs only, whitespace trimmed,
+    duplicate URLs (modulo a trailing slash) dropped, first hit wins.
+    Non-string title/snippet/summary/date fields become ""/None instead
+    of leaking odd types into agent pipelines."""
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         raise ValueError("unexpected response shape: no results list")
-    out = []
+    out, seen = [], set()
     for item in payload["results"]:
-        if not isinstance(item, dict) or not item.get("url"):
+        if not isinstance(item, dict):
             continue
+        url = _clean_text(item.get("url"))
+        if not url.lower().startswith(("http://", "https://")):
+            continue
+        key = url.rstrip("/")
+        if key in seen:
+            continue
+        seen.add(key)
+        date = item.get("date")
         out.append({
-            "title": item.get("title") or "",
-            "url": item["url"],
-            "snippet": item.get("snippet") or "",
-            "summary": item.get("summary") or "",
-            "date": item.get("date"),
+            "title": _clean_text(item.get("title")),
+            "url": url,
+            "snippet": _clean_text(item.get("snippet")),
+            "summary": _clean_text(item.get("summary")),
+            "date": date if isinstance(date, str) and date.strip() else None,
         })
     return out
 
@@ -81,6 +97,9 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true", help="output JSON instead of markdown")
     ap.add_argument("--check", action="store_true",
                     help="report readiness only; makes NO api call and spends nothing")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="print the exact request body that would be sent; "
+                         "no api call, no key needed, spends nothing")
     ap.add_argument("--yes-spend", action="store_true",
                     help="confirm this call may spend account balance ($0.75/1000 req)")
     ap.add_argument("--timeout", type=float, default=30,
@@ -102,6 +121,12 @@ def main(argv=None):
 
     if not args.query or not args.query.strip():
         ap.error("query is required unless --check")
+    if args.dry_run:
+        print(f"endpoint: {ENDPOINT}")
+        print(json.dumps(build_request_body(args.query, args.count),
+                         ensure_ascii=False, indent=2))
+        print("dry-run: no api call made, nothing spent")
+        return 0
     if not api_key:
         print("DEEPSEEK_API_KEY not set. Export it in the environment first.",
               file=sys.stderr)
