@@ -3,10 +3,13 @@
 
 Run: python3 -m unittest discover -s tests -v
 """
+import io
+import json
 import os
 import sys
 import unittest
 from pathlib import Path
+from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -46,6 +49,21 @@ class TestParseResults(unittest.TestCase):
                          ["https://example.com/a", "https://example.com/b"])
         self.assertEqual(out[1]["title"], "")
 
+    def test_dedupes_and_filters_non_http_urls(self):
+        payload = {"results": [
+            {"title": " A ", "url": " https://example.com/a ", "snippet": " s "},
+            {"title": "dup", "url": "https://example.com/a/"},
+            {"title": "ftp", "url": "ftp://example.com/x"},
+            {"title": 42, "url": "https://example.com/b", "date": 2026},
+        ]}
+        out = ds_search.parse_results(payload)
+        self.assertEqual([r["url"] for r in out],
+                         ["https://example.com/a", "https://example.com/b"])
+        self.assertEqual(out[0]["title"], "A")
+        self.assertEqual(out[0]["snippet"], "s")
+        self.assertEqual(out[1]["title"], "")
+        self.assertIsNone(out[1]["date"])
+
     def test_bad_shape_raises(self):
         for bad in (None, [], {}, {"results": "nope"}):
             with self.assertRaises(ValueError):
@@ -66,6 +84,18 @@ class TestSpendGate(unittest.TestCase):
                 mock.patch.object(ds_search, "search") as fake:
             self.assertEqual(ds_search.main(["query"]), 3)
             fake.assert_not_called()
+
+    def test_dry_run_no_key_no_network_no_spend(self):
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(ds_search, "search") as fake, \
+                redirect_stdout(buf):
+            self.assertEqual(
+                ds_search.main(["ADPLL 综述", "--count", "5", "--dry-run"]), 0)
+            fake.assert_not_called()
+        body = json.loads("\n".join(buf.getvalue().splitlines()[1:-1]))
+        self.assertEqual(body, {"query": "ADPLL 综述", "count": 5,
+                                "need_content": False})
 
     def test_invalid_count_fails_fast(self):
         with self.assertRaises(SystemExit) as ctx:
