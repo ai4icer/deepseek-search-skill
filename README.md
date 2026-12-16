@@ -48,6 +48,9 @@ export DEEPSEEK_API_KEY="sk-..."   # your own key, from the DeepSeek platform
 # Readiness check — makes NO api call and spends nothing
 python3 scripts/ds_search.py --check
 
+# Dry run — print the exact request body, no key needed, spends nothing
+python3 scripts/ds_search.py "全数字锁相环 ADPLL 综述" --count 5 --dry-run
+
 # Real search (spends balance, hence the explicit flag)
 python3 scripts/ds_search.py "全数字锁相环 ADPLL 综述" --count 10 --yes-spend
 
@@ -60,6 +63,8 @@ Exit codes: `0` ok, `2` no API key, `3` spend not confirmed, `4` HTTP error
 (401 bad key / 402 no balance / 429 rate limit), `5` network or parse error.
 
 Account rate limit is 5 QPS — call sequentially, don't fan out.
+Results are normalized before printing: non-http(s) URLs and duplicate
+URLs (modulo a trailing slash) are dropped, text fields are trimmed.
 `--count` must be 1–50 and `--timeout` > 0; invalid values fail fast
 (exit 2) instead of being silently clamped.
 
