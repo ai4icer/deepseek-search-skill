@@ -12,9 +12,11 @@ Design constraints:
 """
 import argparse
 import json
+import math
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ENDPOINT = "https://api.deepseek.com/v1/tools/search"
@@ -26,14 +28,37 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _clean_text(value):
-    return value.strip() if isinstance(value, str) else ""
+    # Collapse internal whitespace/newlines too: a title containing a
+    # newline would otherwise break the one-result-per-block output.
+    return " ".join(value.split()) if isinstance(value, str) else ""
+
+
+def _dedupe_key(url):
+    """Canonical form for duplicate detection only (the original URL is
+    kept in the output): scheme/host case, default ports, fragments and
+    utm_* tracking parameters do not make a result a different page.
+    Non-tracking query parameters are preserved, so ?page=1 vs ?page=2
+    stay distinct."""
+    parts = urllib.parse.urlsplit(url)
+    host = (parts.hostname or "").lower()
+    port = parts.port
+    if port and not ((parts.scheme.lower() == "https" and port == 443)
+                     or (parts.scheme.lower() == "http" and port == 80)):
+        host = f"{host}:{port}"
+    query = urllib.parse.urlencode([
+        (k, v) for k, v in urllib.parse.parse_qsl(parts.query,
+                                                  keep_blank_values=True)
+        if not k.lower().startswith("utm_")])
+    return urllib.parse.urlunsplit(
+        (parts.scheme.lower(), host, parts.path.rstrip("/"), query, ""))
 
 
 def parse_results(payload):
-    """Normalize API results: http(s) URLs only, whitespace trimmed,
-    duplicate URLs (modulo a trailing slash) dropped, first hit wins.
-    Non-string title/snippet/summary/date fields become ""/None instead
-    of leaking odd types into agent pipelines."""
+    """Normalize API results: http(s) URLs only, whitespace collapsed,
+    duplicate URLs dropped (canonical form: trailing slash, fragment,
+    utm_* parameters, host case and default ports ignored), first hit
+    wins. Non-string title/snippet/summary/date fields become ""/None
+    instead of leaking odd types into agent pipelines."""
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         raise ValueError("unexpected response shape: no results list")
     out, seen = [], set()
@@ -43,7 +68,7 @@ def parse_results(payload):
         url = _clean_text(item.get("url"))
         if not url.lower().startswith(("http://", "https://")):
             continue
-        key = url.rstrip("/")
+        key = _dedupe_key(url)
         if key in seen:
             continue
         seen.add(key)
@@ -73,8 +98,9 @@ def build_request_body(query, count):
 
 
 def search(query, count, api_key, timeout=30):
-    if timeout <= 0:
-        raise ValueError("timeout must be positive")
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) \
+            or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be a positive finite number")
     body = json.dumps(build_request_body(query, count)).encode("utf-8")
     req = urllib.request.Request(
         ENDPOINT,
@@ -107,8 +133,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if not 1 <= args.count <= 50:
         ap.error("--count must be in 1..50")
-    if args.timeout <= 0:
-        ap.error("--timeout must be > 0")
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        ap.error("--timeout must be a positive finite number")
 
     api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
 
