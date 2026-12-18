@@ -64,6 +64,27 @@ class TestParseResults(unittest.TestCase):
         self.assertEqual(out[1]["title"], "")
         self.assertIsNone(out[1]["date"])
 
+    def test_dedupes_canonical_url_variants(self):
+        payload = {"results": [
+            {"title": "A", "url": "https://Example.com/a?utm_source=x#top"},
+            {"title": "frag dup", "url": "https://example.com/a#other"},
+            {"title": "port dup", "url": "https://example.com:443/a/"},
+            {"title": "page 2", "url": "https://example.com/a?page=2"},
+            {"title": "page 2 dup",
+             "url": "https://example.com/a?utm_medium=y&page=2"},
+        ]}
+        out = ds_search.parse_results(payload)
+        self.assertEqual([r["title"] for r in out], ["A", "page 2"])
+
+    def test_text_whitespace_collapsed(self):
+        payload = {"results": [{
+            "title": "Line one\n  line\ttwo",
+            "url": "https://example.com/a",
+            "snippet": "a\n\nb"}]}
+        out = ds_search.parse_results(payload)
+        self.assertEqual(out[0]["title"], "Line one line two")
+        self.assertEqual(out[0]["snippet"], "a b")
+
     def test_bad_shape_raises(self):
         for bad in (None, [], {}, {"results": "nope"}):
             with self.assertRaises(ValueError):
@@ -96,6 +117,12 @@ class TestSpendGate(unittest.TestCase):
         body = json.loads("\n".join(buf.getvalue().splitlines()[1:-1]))
         self.assertEqual(body, {"query": "ADPLL 综述", "count": 5,
                                 "need_content": False})
+
+    def test_non_finite_timeout_fails_fast(self):
+        for bad in ("nan", "inf", "-5"):
+            with self.assertRaises(SystemExit) as ctx:
+                ds_search.main(["query", "--timeout", bad, "--dry-run"])
+            self.assertEqual(ctx.exception.code, 2)
 
     def test_invalid_count_fails_fast(self):
         with self.assertRaises(SystemExit) as ctx:
