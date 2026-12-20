@@ -63,8 +63,9 @@ Exit codes: `0` ok, `2` no API key, `3` spend not confirmed, `4` HTTP error
 (401 bad key / 402 no balance / 429 rate limit), `5` network or parse error.
 
 Account rate limit is 5 QPS — call sequentially, don't fan out.
-Results are normalized before printing: non-http(s) URLs and duplicate
-URLs are dropped (duplicates are detected on a canonical form that
+Results are normalized before printing: non-http(s) URLs, URLs with
+embedded credentials (`user:pass@host`), malformed-port URLs and
+duplicate URLs are dropped (duplicates are detected on a canonical form that
 ignores trailing slash, fragment, `utm_*` tracking parameters, host
 case and default ports, while keeping real query parameters), and
 text fields have their whitespace collapsed to single spaces.
