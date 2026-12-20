@@ -68,17 +68,26 @@ def parse_results(payload):
         url = _clean_text(item.get("url"))
         if not url.lower().startswith(("http://", "https://")):
             continue
+        try:
+            parts = urllib.parse.urlsplit(url)
+            _ = parts.port  # raises ValueError on a malformed/out-of-range port
+        except ValueError:
+            continue  # one malformed result must not sink the whole batch
+        if not parts.hostname or parts.username or parts.password:
+            # Never pass through embedded credentials (user:pass@host):
+            # they would leak into agent logs and downstream pipelines.
+            continue
         key = _dedupe_key(url)
         if key in seen:
             continue
         seen.add(key)
-        date = item.get("date")
+        date = _clean_text(item.get("date"))
         out.append({
             "title": _clean_text(item.get("title")),
             "url": url,
             "snippet": _clean_text(item.get("snippet")),
             "summary": _clean_text(item.get("summary")),
-            "date": date if isinstance(date, str) and date.strip() else None,
+            "date": date or None,
         })
     return out
 
