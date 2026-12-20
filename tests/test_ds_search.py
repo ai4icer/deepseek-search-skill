@@ -130,5 +130,16 @@ class TestSpendGate(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
 
 
+    def test_credentialed_and_malformed_urls_dropped_not_fatal(self):
+        out = ds_search.parse_results({"results": [
+            {"url": "https://user:pass@example.com/a", "title": "leak"},
+            {"url": "https://example.com:99999/b", "title": "bad port"},
+            {"url": "https://example.com/c", "title": "ok",
+             "date": "2026-12-20\nsecond line"},
+        ]})
+        self.assertEqual([r["title"] for r in out], ["ok"])
+        self.assertEqual(out[0]["date"], "2026-12-20 second line")
+
+
 if __name__ == "__main__":
     unittest.main()
