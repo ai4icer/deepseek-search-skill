@@ -14,12 +14,24 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 
 ENDPOINT = "https://api.deepseek.com/v1/tools/search"
+
+# Hard cap on the API response body: a search reply is small JSON, so
+# anything beyond this is a broken/hostile endpoint, not real results.
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+# ANSI escape sequences and C0/C1 control characters (tab/newline are
+# handled by whitespace collapsing in _clean_text). Search results are
+# untrusted web content: passing escapes through would let a page
+# repaint the terminal or inject fake lines into agent logs.
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -28,9 +40,13 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _clean_text(value):
-    # Collapse internal whitespace/newlines too: a title containing a
+    # Strip ANSI escapes / control characters first (untrusted web
+    # content must not repaint terminals or forge log lines), then
+    # collapse internal whitespace/newlines: a title containing a
     # newline would otherwise break the one-result-per-block output.
-    return " ".join(value.split()) if isinstance(value, str) else ""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(_CONTROL_RE.sub("", _ANSI_RE.sub("", value)).split())
 
 
 def _dedupe_key(url):
@@ -122,7 +138,13 @@ def search(query, count, api_key, timeout=30):
     )
     opener = urllib.request.build_opener(NoRedirect)
     with opener.open(req, timeout=timeout) as resp:
-        return parse_results(json.loads(resp.read().decode("utf-8")))
+        # Read one byte past the cap so an oversized body is detected
+        # instead of silently truncated into invalid JSON.
+        raw = resp.read(MAX_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise ValueError(
+            f"response exceeds {MAX_RESPONSE_BYTES} bytes; refusing to parse")
+    return parse_results(json.loads(raw.decode("utf-8")))
 
 
 def main(argv=None):

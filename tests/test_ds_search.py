@@ -140,6 +140,35 @@ class TestSpendGate(unittest.TestCase):
         self.assertEqual([r["title"] for r in out], ["ok"])
         self.assertEqual(out[0]["date"], "2026-12-20 second line")
 
+    def test_ansi_and_control_chars_stripped(self):
+        out = ds_search.parse_results({"results": [{
+            "url": "https://example.com/a",
+            "title": "\x1b[31mRed\x1b[0m\x07 title\x00",
+            "snippet": "fake\nline \x1b]8;;https://evil.example\x07link\x1b]8;;\x07",
+        }]})
+        self.assertEqual(out[0]["title"], "Red title")
+        self.assertNotIn("\x1b", out[0]["snippet"])
+        self.assertNotIn("\x07", out[0]["snippet"])
+
+    def test_oversized_response_refused(self):
+        import io
+        from unittest import mock
+
+        class FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        big = b"x" * (ds_search.MAX_RESPONSE_BYTES + 1)
+        fake_opener = mock.Mock()
+        fake_opener.open.return_value = FakeResp(big)
+        with mock.patch.object(ds_search.urllib.request, "build_opener",
+                               return_value=fake_opener):
+            with self.assertRaises(ValueError):
+                ds_search.search("query", 5, "test-key")
+
 
 if __name__ == "__main__":
     unittest.main()
