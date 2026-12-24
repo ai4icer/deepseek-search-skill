@@ -169,6 +169,13 @@ class TestSpendGate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ds_search.search("query", 5, "test-key")
 
+    def test_whitespace_url_dropped_and_bidi_stripped(self):
+        out = ds_search.parse_results({"results": [
+            {"url": "https://exa mple.com/a", "title": "broken"},
+            {"url": "https://example.com/b", "title": "x\u202eevil\ufeff title"},
+        ]})
+        self.assertEqual([r["title"] for r in out], ["xevil title"])
+
 
 if __name__ == "__main__":
     unittest.main()
