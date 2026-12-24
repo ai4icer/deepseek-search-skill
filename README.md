@@ -64,11 +64,13 @@ Exit codes: `0` ok, `2` no API key, `3` spend not confirmed, `4` HTTP error
 
 Account rate limit is 5 QPS — call sequentially, don't fan out.
 Results are normalized before printing: non-http(s) URLs, URLs with
-embedded credentials (`user:pass@host`), malformed-port URLs and
+embedded credentials (`user:pass@host`), malformed-port URLs,
+whitespace-containing URLs and
 duplicate URLs are dropped (duplicates are detected on a canonical form that
 ignores trailing slash, fragment, `utm_*` tracking parameters, host
 case and default ports, while keeping real query parameters), and
-text fields have their whitespace collapsed to single spaces.
+text fields have ANSI/control and Unicode bidi-override characters
+stripped and their whitespace collapsed to single spaces.
 `--count` must be 1–50 and `--timeout` a positive finite number;
 invalid values fail fast (exit 2) instead of being silently clamped.
 
