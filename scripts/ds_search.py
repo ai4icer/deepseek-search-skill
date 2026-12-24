@@ -32,6 +32,9 @@ MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 # repaint the terminal or inject fake lines into agent logs.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+# Unicode bidi overrides/isolates and zero-width/BOM marks: invisible in
+# logs but can visually reorder a title/URL (Trojan-Source style spoofing).
+_BIDI_RE = re.compile(r"[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -46,7 +49,8 @@ def _clean_text(value):
     # newline would otherwise break the one-result-per-block output.
     if not isinstance(value, str):
         return ""
-    return " ".join(_CONTROL_RE.sub("", _ANSI_RE.sub("", value)).split())
+    return " ".join(_BIDI_RE.sub("", _CONTROL_RE.sub(
+        "", _ANSI_RE.sub("", value))).split())
 
 
 def _dedupe_key(url):
@@ -84,6 +88,8 @@ def parse_results(payload):
         url = _clean_text(item.get("url"))
         if not url.lower().startswith(("http://", "https://")):
             continue
+        if any(ch.isspace() for ch in url):
+            continue  # whitespace inside a URL: broken/hostile, not a link
         try:
             parts = urllib.parse.urlsplit(url)
             _ = parts.port  # raises ValueError on a malformed/out-of-range port
