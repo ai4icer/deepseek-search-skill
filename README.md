@@ -70,7 +70,9 @@ duplicate URLs are dropped (duplicates are detected on a canonical form that
 ignores trailing slash, fragment, `utm_*` tracking parameters, host
 case and default ports, while keeping real query parameters), and
 text fields have ANSI/control and Unicode bidi-override characters
-stripped and their whitespace collapsed to single spaces.
+stripped and their whitespace collapsed to single spaces; a URL
+containing such invisible characters is rejected outright rather than
+rewritten into a different link.
 `--count` must be 1–50 and `--timeout` a positive finite number;
 invalid values fail fast (exit 2) instead of being silently clamped.
 
