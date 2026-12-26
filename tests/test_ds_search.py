@@ -177,5 +177,19 @@ class TestSpendGate(unittest.TestCase):
         self.assertEqual([r["title"] for r in out], ["xevil title"])
 
 
+    def test_invisible_char_url_rejected_not_rewritten(self):
+        out = ds_search.parse_results({"results": [
+            {"url": "https://exa\u202emple.com/a", "title": "bidi host"},
+            {"url": "https://example.com/\x1b[31mb", "title": "ansi path"},
+            {"url": "https://example.com/c", "title": "clean"},
+        ]})
+        self.assertEqual([r["url"] for r in out], ["https://example.com/c"])
+
+    def test_search_rejects_malformed_api_key(self):
+        for bad in ("", "  ", "key with space", "key\nInjected: 1", None):
+            with self.assertRaises(ValueError):
+                ds_search.search("q", 1, bad)
+
+
 if __name__ == "__main__":
     unittest.main()
