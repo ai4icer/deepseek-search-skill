@@ -75,7 +75,9 @@ def _dedupe_key(url):
 
 def parse_results(payload):
     """Normalize API results: http(s) URLs only, whitespace collapsed,
-    duplicate URLs dropped (canonical form: trailing slash, fragment,
+    duplicate URLs dropped, URLs containing ANSI/control/bidi
+    characters rejected outright instead of being rewritten into a
+    different link (canonical form: trailing slash, fragment,
     utm_* parameters, host case and default ports ignored), first hit
     wins. Non-string title/snippet/summary/date fields become ""/None
     instead of leaking odd types into agent pipelines."""
@@ -85,7 +87,12 @@ def parse_results(payload):
     for item in payload["results"]:
         if not isinstance(item, dict):
             continue
-        url = _clean_text(item.get("url"))
+        raw_url = item.get("url")
+        if isinstance(raw_url, str) and (_ANSI_RE.search(raw_url)
+                                         or _CONTROL_RE.search(raw_url)
+                                         or _BIDI_RE.search(raw_url)):
+            continue  # invisible chars in a URL: reject, never rewrite the link
+        url = _clean_text(raw_url)
         if not url.lower().startswith(("http://", "https://")):
             continue
         if any(ch.isspace() for ch in url):
@@ -129,6 +136,10 @@ def build_request_body(query, count):
 
 
 def search(query, count, api_key, timeout=30):
+    if not isinstance(api_key, str) or not api_key.strip() \
+            or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f
+                   for ch in api_key):
+        raise ValueError("api_key must be a non-empty string without whitespace/control characters")
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) \
             or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("timeout must be a positive finite number")
